@@ -28,7 +28,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jackderganove.drift.browser.BrowserViewModel
 import com.jackderganove.drift.engine.ActivityBridge
-import com.jackderganove.drift.engine.DownloadHandler
+import com.jackderganove.drift.engine.downloads.DownloadService
+import com.jackderganove.drift.engine.downloads.DownloadStorage
 import com.jackderganove.drift.ui.BrowserScreen
 import com.jackderganove.drift.ui.theme.DriftTheme
 import com.jackderganove.drift.ui.theme.isDarkTheme
@@ -100,6 +101,7 @@ class MainActivity : ComponentActivity(), ActivityBridge {
     private fun handleIntent(intent: Intent?) {
         intent ?: return
         when (intent.action) {
+            DownloadService.ACTION_SHOW_DOWNLOADS -> vm.setDownloadsOpen(true)
             Intent.ACTION_VIEW -> intent.dataString?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
                 ?.let { vm.openTab(it, external = true) }
             Intent.ACTION_WEB_SEARCH -> intent.getStringExtra("query")?.let { vm.submit(it, newTab = true) }
@@ -191,7 +193,7 @@ class MainActivity : ComponentActivity(), ActivityBridge {
                 val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                     if (c.moveToFirst()) c.getString(0) else null
                 } ?: uri.lastPathSegment ?: "datei"
-                val target = File(File(dir, System.nanoTime().toString()).apply { mkdirs() }, DownloadHandler.sanitize(name))
+                val target = File(File(dir, System.nanoTime().toString()).apply { mkdirs() }, DownloadStorage.sanitize(name))
                 contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { input.copyTo(it) } }
                 Uri.fromFile(target)
             }.getOrNull()

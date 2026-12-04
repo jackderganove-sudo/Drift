@@ -29,6 +29,7 @@ data class BrowserState(
     /** Orientation hint for fullscreen video: true = landscape, false = portrait, null = free. */
     val fullscreenLandscape: Boolean? = null,
     val overviewOpen: Boolean = false,
+    val downloadsOpen: Boolean = false,
     val contextMenu: ContextMenuState? = null,
 ) {
     val selectedTab: Tab? get() = data.tabs.firstOrNull { it.id == data.selectedTabId }

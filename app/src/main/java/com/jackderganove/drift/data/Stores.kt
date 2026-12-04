@@ -69,6 +69,7 @@ data class Settings(
     val materialYou: Boolean = false,
     val customBangs: List<Bang> = emptyList(),
     val lastExtensionUpdateCheck: Long = 0,
+    val notificationsAsked: Boolean = false,
 )
 
 private val Context.dataStore by preferencesDataStore("settings")
@@ -80,6 +81,7 @@ class SettingsRepository(private val context: Context) {
         val materialYou = booleanPreferencesKey("material_you")
         val bangs = stringPreferencesKey("custom_bangs")
         val extUpdate = longPreferencesKey("last_extension_update_check")
+        val notificationsAsked = booleanPreferencesKey("notifications_asked")
     }
 
     private val bangList = ListSerializer(Bang.serializer())
@@ -92,6 +94,7 @@ class SettingsRepository(private val context: Context) {
         materialYou = this[Keys.materialYou] ?: false,
         customBangs = this[Keys.bangs]?.let { runCatching { DriftJson.decodeFromString(bangList, it) }.getOrNull() }.orEmpty(),
         lastExtensionUpdateCheck = this[Keys.extUpdate] ?: 0,
+        notificationsAsked = this[Keys.notificationsAsked] ?: false,
     )
 
     suspend fun setSearchEngine(id: String) = context.dataStore.edit { it[Keys.engine] = id }
@@ -99,6 +102,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setMaterialYou(enabled: Boolean) = context.dataStore.edit { it[Keys.materialYou] = enabled }
     suspend fun setCustomBangs(bangs: List<Bang>) =
         context.dataStore.edit { it[Keys.bangs] = DriftJson.encodeToString(bangList, bangs) }
+
+    suspend fun markNotificationsAsked() = context.dataStore.edit { it[Keys.notificationsAsked] = true }
 
     suspend fun markExtensionUpdateCheck() =
         context.dataStore.edit { it[Keys.extUpdate] = System.currentTimeMillis() }

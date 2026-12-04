@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -92,6 +94,9 @@ fun AddressBar(
     onMenuClick: () -> Unit,
     onSwipeTab: (direction: Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** Shown as a small ring while downloads run: null = none, NaN = size unknown, else 0..1 */
+    downloadProgress: Float? = null,
+    onDownloadsClick: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -131,12 +136,39 @@ fun AddressBar(
                 }
                 ProgressLine(progress, loading && !edit.editing, Modifier.align(Alignment.BottomCenter))
             }
+            if (!edit.editing && downloadProgress != null) {
+                DownloadRing(downloadProgress, onDownloadsClick)
+            }
             if (!edit.editing) {
                 IconButton(onClick = onMenuClick, modifier = Modifier.size(44.dp)) {
                     Icon(Icons.Rounded.MoreHoriz, contentDescription = "Menü", tint = colors.onSurface)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DownloadRing(progress: Float, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (progress.isNaN()) {
+            CircularProgressIndicator(Modifier.size(30.dp), strokeWidth = 2.5.dp, color = colors.primary, trackColor = colors.surfaceContainerHigh)
+        } else {
+            val animated by animateFloatAsState(progress, label = "downloadRing")
+            CircularProgressIndicator(
+                progress = { animated },
+                modifier = Modifier.size(30.dp),
+                strokeWidth = 2.5.dp,
+                color = colors.primary,
+                trackColor = colors.surfaceContainerHigh,
+                gapSize = 0.dp,
+            )
+        }
+        Icon(Icons.Rounded.ArrowDownward, contentDescription = "Downloads", tint = colors.onSurface, modifier = Modifier.size(16.dp))
     }
 }
 

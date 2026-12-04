@@ -1,5 +1,6 @@
 package com.jackderganove.drift.browser
 
+import android.Manifest
 import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -8,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import androidx.core.graphics.scale
 import androidx.lifecycle.AndroidViewModel
@@ -18,7 +20,9 @@ import com.jackderganove.drift.data.Settings
 import com.jackderganove.drift.data.SettingsRepository
 import com.jackderganove.drift.data.ThemeMode
 import com.jackderganove.drift.engine.ActivityBridge
-import com.jackderganove.drift.engine.DownloadHandler
+import com.jackderganove.drift.engine.downloads.DownloadItem
+import com.jackderganove.drift.engine.downloads.DownloadManager
+import com.jackderganove.drift.engine.downloads.DownloadStorage
 import com.jackderganove.drift.engine.ExtensionManager
 import com.jackderganove.drift.engine.GeckoEngine
 import com.jackderganove.drift.engine.PermissionHandler
@@ -68,7 +72,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
     private val runtime = GeckoEngine.runtime(app)
     private val store = SessionStore(app)
     private val settingsRepo = SettingsRepository(app)
-    private val downloads = DownloadHandler(app)
+    val downloads = DownloadManager.get(app)
 
     val prompts = PromptQueue()
 
@@ -129,6 +133,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
             combine(_state.map { it.data }.distinctUntilChanged(), engineStateVersion) { d, _ -> d }
                 .debounce(500)
                 .collect { d -> runCatching { store.save(d, engineState.toMap()) } }
+        }
+        viewModelScope.launch {
+            downloads.finished.collect { item ->
+                message("${item.fileName} heruntergeladen", "Öffnen") { openDownload(item) }
+            }
         }
         viewModelScope.launch {
             settings.map { it.themeMode }.distinctUntilChanged().collect { mode ->
@@ -325,6 +334,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
         val s = _state.value
         when {
             s.contextMenu != null -> dismissContextMenu()
+            s.downloadsOpen -> setDownloadsOpen(false)
             s.fullscreen -> exitFullscreen()
             s.overviewOpen -> setOverviewOpen(false)
             else -> {
@@ -371,16 +381,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
     }
 
     private fun startDownload(response: WebResponse, askFirst: Boolean) {
-        val info = downloads.describe(response)
         fun go() {
-            message("Lade ${info.fileName} …")
             viewModelScope.launch {
-                runCatching { downloads.save(response, info) }
-                    .onSuccess { saved -> message("${saved.fileName} gespeichert", "Öffnen") { openFile(saved.uri, saved.mimeType) } }
-                    .onFailure { e -> message("Download fehlgeschlagen: ${e.message}") }
+                askForNotificationsOnce()
+                downloads.start(response)
+                message("Download gestartet", "Anzeigen") { setDownloadsOpen(true) }
             }
         }
         if (!askFirst) return go()
+        val info = DownloadStorage.describe(response)
         val id = prompts.nextId()
         prompts.show(
             UiPrompt.Download(id, info.fileName, info.sizeBytes, hostOf(response.uri)) { ok ->
@@ -390,6 +399,45 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
         )
     }
 
+    /** Android 13+: progress notifications need POST_NOTIFICATIONS – asked once, at the first download. */
+    private suspend fun askForNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < 33 || settings.value.notificationsAsked) return
+        settingsRepo.markNotificationsAsked()
+        activityBridge?.requestAndroidPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+    }
+
+    fun setDownloadsOpen(open: Boolean) = _state.update { it.copy(downloadsOpen = open) }
+
+    fun pauseDownload(id: String) = downloads.pause(id)
+    fun resumeDownload(id: String) = downloads.resume(id)
+    fun cancelDownload(id: String) = downloads.cancel(id)
+    fun removeDownload(id: String) = downloads.remove(id)
+    fun clearDownloads() = downloads.clearFinished()
+
+    fun openDownload(item: DownloadItem) {
+        val uri = item.targetUri?.let(Uri::parse) ?: return message("Datei nicht mehr vorhanden")
+        openFile(uri, item.mimeType)
+    }
+
+    fun shareDownload(item: DownloadItem) {
+        val uri = item.targetUri?.let(Uri::parse) ?: return
+        val send = Intent(Intent.ACTION_SEND).setType(item.mimeType)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(
+            Intent.createChooser(send, item.fileName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION),
+        )
+    }
+
+    /** Opens the system's Downloads app ("Im Ordner anzeigen"). */
+    fun showDownloadFolder() {
+        try {
+            context.startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: ActivityNotFoundException) {
+            message("Keine Datei-App gefunden")
+        }
+    }
+
     private fun openFile(uri: Uri, mime: String) {
         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -397,6 +445,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
             context.startActivity(intent)
         } catch (_: ActivityNotFoundException) {
             message("Keine App zum Öffnen gefunden")
+        } catch (_: SecurityException) {
+            message("Datei nicht mehr vorhanden")
         }
     }
 

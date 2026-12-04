@@ -48,6 +48,7 @@ class MenuActions(
     val share: () -> Unit,
     val newTab: () -> Unit,
     val tabs: () -> Unit,
+    val downloads: () -> Unit,
     val copyLink: () -> Unit,
     val ublock: () -> Unit,
     val settings: () -> Unit,
@@ -68,6 +69,7 @@ fun MenuSheet(canGoBack: Boolean, canGoForward: Boolean, hasPage: Boolean, actio
             Spacer(Modifier.height(12.dp))
             SheetItem(Icons.Rounded.Add, "Neuer Tab", onClick = run(actions.newTab))
             SheetItem(Icons.Rounded.GridView, "Alle Tabs", onClick = run(actions.tabs))
+            SheetItem(Icons.Rounded.Download, "Downloads", onClick = run(actions.downloads))
             if (hasPage) SheetItem(Icons.Rounded.ContentCopy, "Link kopieren", onClick = run(actions.copyLink))
             SheetItem(Icons.Rounded.Shield, "uBlock Origin", onClick = run(actions.ublock))
             SheetItem(Icons.Rounded.Settings, "Einstellungen", onClick = run(actions.settings))

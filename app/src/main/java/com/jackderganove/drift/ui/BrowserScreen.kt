@@ -51,6 +51,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jackderganove.drift.R
 import com.jackderganove.drift.browser.BrowserViewModel
 import com.jackderganove.drift.engine.UboStatus
+import com.jackderganove.drift.engine.downloads.DownloadStatus
+import com.jackderganove.drift.engine.downloads.progressFraction
 import com.jackderganove.drift.ui.tabs.TabActions
 import com.jackderganove.drift.ui.tabs.TabGrid
 import com.jackderganove.drift.ui.tabs.TabOverviewState
@@ -65,6 +67,13 @@ fun BrowserScreen(vm: BrowserViewModel, onExitApp: () -> Unit) {
     val prompts by vm.prompts.prompts.collectAsStateWithLifecycle()
     val thumbnails by vm.thumbnails.collectAsStateWithLifecycle()
     val ubo by vm.extensions.status.collectAsStateWithLifecycle()
+    val downloads by vm.downloads.items.collectAsStateWithLifecycle()
+    val running = downloads.filter { it.status == DownloadStatus.RUNNING }
+    val downloadProgress: Float? = when {
+        running.isEmpty() -> null
+        running.any { it.totalBytes == null } -> Float.NaN
+        else -> progressFraction(running.sumOf { it.downloadedBytes }, running.sumOf { it.totalBytes!! }) ?: Float.NaN
+    }
 
     var edit by remember { mutableStateOf(AddressEditState()) }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
@@ -133,6 +142,8 @@ fun BrowserScreen(vm: BrowserViewModel, onExitApp: () -> Unit) {
                     onTabsClick = { vm.setOverviewOpen(true) },
                     onMenuClick = { menuOpen = true },
                     onSwipeTab = vm::selectAdjacent,
+                    downloadProgress = downloadProgress,
+                    onDownloadsClick = { vm.setDownloadsOpen(true) },
                 )
             }
         }
@@ -151,6 +162,27 @@ fun BrowserScreen(vm: BrowserViewModel, onExitApp: () -> Unit) {
                     override fun closeAll() = vm.closeAllTabs()
                     override fun dismiss() = vm.setOverviewOpen(false)
                 },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.downloadsOpen,
+            enter = slideInVertically { it / 3 } + fadeIn(),
+            exit = slideOutVertically { it / 3 } + fadeOut(),
+        ) {
+            DownloadsScreen(
+                items = downloads,
+                actions = DownloadActions(
+                    open = vm::openDownload,
+                    share = vm::shareDownload,
+                    showFolder = vm::showDownloadFolder,
+                    pause = vm::pauseDownload,
+                    resume = vm::resumeDownload,
+                    cancel = vm::cancelDownload,
+                    remove = vm::removeDownload,
+                    clear = vm::clearDownloads,
+                    close = { vm.setDownloadsOpen(false) },
+                ),
             )
         }
 
@@ -202,6 +234,7 @@ fun BrowserScreen(vm: BrowserViewModel, onExitApp: () -> Unit) {
                     share = vm::shareCurrent,
                     newTab = { startNewTab() },
                     tabs = { vm.setOverviewOpen(true) },
+                    downloads = { vm.setDownloadsOpen(true) },
                     copyLink = { selected?.url?.let(vm::copyToClipboard) },
                     ublock = vm::openUblockSettings,
                     settings = { settingsOpen = true },
