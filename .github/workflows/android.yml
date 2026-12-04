@@ -63,11 +63,16 @@ jobs:
         run: ./gradlew --console=plain assembleRelease
 
       - name: Verify signature and collect APKs
+        env:
+          EXPECTED_CERT: 23876bc7047f2edad460971ef5cb39c053dde14da284aa8e277271cc6358a1a6
         run: |
           apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           mkdir -p out
           for apk in app/build/outputs/apk/release/*.apk; do
-            "$apksigner" verify --print-certs "$apk" | grep -E "Signer #1 certificate (DN|SHA-256)"
+            certs=$("$apksigner" verify --print-certs "$apk")
+            echo "$certs" | grep -iE "certificate (DN|SHA-256)" || true
+            # Public fingerprint of the Drift release key: fail if an APK is signed with anything else
+            echo "$certs" | grep -qi "SHA-256 digest: $EXPECTED_CERT" || { echo "::error::$apk ist nicht mit dem Drift-Schlüssel signiert"; exit 1; }
             abi=$(basename "$apk" | sed -E 's/app-(.*)-release\.apk/\1/')
             cp "$apk" "out/Drift-${{ steps.version.outputs.name }}-$abi.apk"
           done
