@@ -3,7 +3,7 @@
 Drift ist ein eigener Browser im Stil von **Zen Browser** und **Helium** (Arc-inspiriert):
 ruhig, minimalistisch, viel Luft, Werkzeuge erst dann sichtbar, wenn man sie braucht.
 
-- Repo: `github.com/jackderganove-sudo/Drift` (privat)
+- Repo: `github.com/jackderganove-sudo/Drift` (öffentlich – wegen freier Actions-Minuten, auch macOS-Runner für die iPad-Version später). Nie Schlüssel, Passwörter oder Tokens committen.
 - Builds laufen über **GitHub Actions** (kein Mac vorhanden). Lokal gibt es ein Android-SDK + JDK 21 unter CachyOS, damit kann man auch lokal bauen und testen.
 - Zielgerät für Android: **Google Pixel** (arm64-v8a).
 - Sprache der App-Oberfläche: Deutsch. Code, Bezeichner und Kommentare: Englisch.
