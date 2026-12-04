@@ -132,6 +132,7 @@ class DownloadManager private constructor(context: Context) {
         DownloadService.start(app)
         jobs[id] = scope.launch {
             var tracker: ProgressTracker? = null
+            var retryWithFreshRequest = false
             try {
                 val before = get(id) ?: return@launch
                 val existing = before.targetUri?.let(Uri::parse)?.takeIf { storage.exists(it) }
@@ -168,13 +169,19 @@ class DownloadManager private constructor(context: Context) {
                 ensureActive()
                 val total = get(id)?.totalBytes
                 if (total != null && t.bytes < total) error("Verbindung abgebrochen")
-                storage.finish(target)
-                update(id) { it.copy(downloadedBytes = t.bytes).transition(DownloadStatus.COMPLETED, now()) }
+                val finalName = storage.finish(target)
+                update(id) { it.copy(downloadedBytes = t.bytes, fileName = finalName ?: it.fileName).transition(DownloadStatus.COMPLETED, now()) }
                 get(id)?.let { _finished.tryEmit(it) }
             } catch (e: Exception) {
                 val bytes = tracker?.bytes
                 val current = get(id)
-                if (current?.status == DownloadStatus.RUNNING) {
+                if (current?.status == DownloadStatus.RUNNING && response != null && e is java.io.IOException) {
+                    // Gecko's original stream died (e.g. the confirmation dialog stayed open too long):
+                    // continue once with a fresh request (Range) before reporting a failure.
+                    Log.i(TAG, "Download $id: original stream broke (${e.message}), retrying with a new request")
+                    update(id) { it.copy(downloadedBytes = bytes ?: it.downloadedBytes) }
+                    retryWithFreshRequest = true
+                } else if (current?.status == DownloadStatus.RUNNING) {
                     // A real error (not pause/cancel, those already changed the status)
                     Log.w(TAG, "Download $id failed", e)
                     update(id) { it.copy(downloadedBytes = bytes ?: it.downloadedBytes).transition(DownloadStatus.FAILED, now(), e.userMessage()) }
@@ -186,6 +193,7 @@ class DownloadManager private constructor(context: Context) {
                 jobs.remove(id)
                 if (get(id)?.status == DownloadStatus.CANCELLED) discardPartial(id)
             }
+            if (retryWithFreshRequest && get(id)?.status == DownloadStatus.RUNNING) launchCopy(id, response = null)
         }
     }
 

@@ -42,6 +42,10 @@ import java.util.Calendar
 import java.util.Locale
 
 class MainActivity : ComponentActivity(), ActivityBridge {
+    private companion object {
+        const val EXTRA_HANDLED = "drift.intent_handled"
+    }
+
     private val vm: BrowserViewModel by viewModels()
 
     private var permissionResult: CompletableDeferred<Boolean>? = null
@@ -78,11 +82,13 @@ class MainActivity : ComponentActivity(), ActivityBridge {
             }
         }
 
-        if (savedInstanceState == null) handleIntent(intent)
+        if (savedInstanceState == null) handleIntent(intent, fromOnCreate = true)
+        else intent?.putExtra(EXTRA_HANDLED, true)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIntent(intent)
     }
 
@@ -98,8 +104,21 @@ class MainActivity : ComponentActivity(), ActivityBridge {
         super.onDestroy()
     }
 
-    private fun handleIntent(intent: Intent?) {
+    private fun handleIntent(intent: Intent?, fromOnCreate: Boolean = false) {
         intent ?: return
+        // Relaunch from recents (or after an app update) re-delivers the original intent – ignore it,
+        // the session restore already has that tab.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.getBooleanExtra(EXTRA_HANDLED, false)) return
+        intent.putExtra(EXTRA_HANDLED, true)
+        // After an app update/process death Android re-delivers the task's original VIEW intent
+        // without the history flag – recognise it by the link we already opened last time.
+        val prefs = getSharedPreferences("intents", MODE_PRIVATE)
+        if (intent.action == Intent.ACTION_VIEW) {
+            val link = intent.dataString
+            if (fromOnCreate && link != null && link == prefs.getString("last_view", null)) return
+            prefs.edit().putString("last_view", link).apply()
+        }
         when (intent.action) {
             DownloadService.ACTION_SHOW_DOWNLOADS -> vm.setDownloadsOpen(true)
             Intent.ACTION_VIEW -> intent.dataString?.takeIf { it.startsWith("http://") || it.startsWith("https://") }

@@ -54,7 +54,10 @@ Ein Modul `app`, Paket `com.jackderganove.drift`:
 model/      Plattformneutrales Datenmodell (kotlinx.serialization): Tab, Space, Essential, Bookmark, DriftData
 search/     Reines Kotlin, unit-getestet: InputResolver (URL vs. Suche), Bangs, SearchEngines
 engine/     GeckoView-Anbindung: GeckoRuntime (Singleton), TabSessionManager (Tab-ID → GeckoSession),
-            Delegates (Navigation, Progress, Content, Permission, Prompt), ExtensionManager (uBO), Downloads
+            Delegates (Navigation, Progress, Content, Permission, Prompt), ExtensionManager (uBO)
+engine/downloads/  DownloadManager (prozessweiter Singleton, überlebt Activity/ViewModel), DownloadService
+            (Vordergrund-Dienst Typ dataSync + Benachrichtigungen), DownloadStorage (MediaStore/FileProvider),
+            DownloadModels (Statusmaschine + ProgressTracker, unit-getestet)
 data/       SessionStore (JSON-Dateien), SettingsRepository (DataStore)
 browser/    BrowserViewModel: einziger Zustand für die UI (StateFlow), alle Aktionen laufen hierüber
 ui/         Compose: Theme, BrowserScreen, AddressBar, MenuSheet, Dialoge, Settings
@@ -68,6 +71,25 @@ Regeln:
   vom portablen Modell gespeichert (`engine_state.json`), weil WKWebView/QtWebEngine ihn nicht lesen können.
 - Neue Tabs bekommen immer eine `spaceId` (Phase 1: der Standard-Space), damit Phase 2 nichts migrieren muss.
 - Hintergrund-Tabs nach einem Neustart werden **lazy** geöffnet (erst beim Auswählen), um RAM zu sparen.
+
+### Downloads (Stand nach dem Bugfix vor Phase 2)
+- Status: läuft → pausiert/fertig/fehlgeschlagen/abgebrochen; pausiert → läuft/abgebrochen;
+  fehlgeschlagen/abgebrochen → läuft (erneut versuchen); fertig ist endgültig (`DownloadStatus.canTransitionTo`).
+- Kopieren in 64-KiB-Blöcken, Fortschritt höchstens alle 250 ms, Geschwindigkeit über 2-s-Fenster.
+- Pause/Erneut versuchen setzen per HTTP-`Range` fort (206 → anhängen, sonst von vorn).
+  Reißt Geckos ursprünglicher Antwort-Strom ab, wird einmal automatisch mit neuer Anfrage fortgesetzt.
+- Verlauf in `downloads.json` (gerätelokal, **nicht** Teil von DriftData). Nach einem Neustart wird
+  „läuft“ zu „fehlgeschlagen – Unterbrochen“.
+- Der Vordergrund-Dienst darf nur aus dem Vordergrund (oder per Benachrichtigungs-Aktion) starten
+  (Android 12+). Ohne Dienst friert Android den Prozess im Hintergrund nach Sekunden ein → Download bricht ab.
+- Tabs, die nur für einen Download geöffnet wurden (leerer Titel, kein Verlauf), werden geschlossen;
+  wiederhergestellte Download-Tabs werden still verworfen statt erneut zu fragen.
+- Nach App-Update/Prozess-Tod liefert Android den ursprünglichen VIEW-Intent erneut: MainActivity merkt
+  sich den zuletzt geöffneten Link (`intents`-SharedPreferences) und ignoriert die Wiederholung.
+- Gerätetests ohne Taps: nur in Debug-Builds gibt es `debug/DebugDownloadReceiver`
+  (`adb shell am broadcast -f 32 -n com.jackderganove.drift.debug/com.jackderganove.drift.debug.DebugDownloadReceiver --es cmd start --es url <URL>`,
+  außerdem `pause|resume|cancel|remove` für den neuesten Download). Für Hintergrund-Tests die Debug-App
+  vorübergehend per `cmd deviceidle whitelist +com.jackderganove.drift.debug` freistellen und danach wieder entfernen.
 
 ## Datenmodell (Kurzfassung – vollständig in `docs/data-model.md`)
 
@@ -97,4 +119,7 @@ Exportformat `DriftData` (JSON, `schemaVersion` = 1), Zeitstempel = Unix-Millise
 
 - Kleine, testbare Schritte, regelmäßig committen.
 - Reine Logik (Suche, Bangs, Modell, Serialisierung) bekommt Unit-Tests in `app/src/test`.
-- Auf dem Pixel testen (Skill `pixel-adb`), bevor etwas als fertig gilt.
+- Auf dem Pixel testen (Skill `pixel-adb`), bevor etwas als fertig gilt. Emil verfolgt Sessions oft per
+  Remote Control **auf demselben Pixel**: vor jedem UI-Tap prüfen, dass Drift im Vordergrund ist
+  (`dumpsys activity activities | grep topResumedActivity`), sonst landet der Tap in einer anderen App.
+  Testdateien danach löschen, Debug-App deinstallieren.

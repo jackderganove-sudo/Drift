@@ -162,7 +162,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
 
     /** Session for [tab], restoring it lazily after an app restart. */
     private fun ensureSession(tab: Tab): GeckoSession =
-        sessions[tab.id] ?: sessions.restore(tab.id, tab.url, engineState[tab.id])
+        sessions[tab.id] ?: sessions.restore(tab.id, tab.url, engineState[tab.id]).also {
+            if (tab.title.isBlank()) restoredBlankTabs += tab.id
+        }
+
+    /** Restored tabs that never showed a page – if they turn out to be a download link, drop them silently. */
+    private val restoredBlankTabs = mutableSetOf<String>()
 
     fun sessionFor(tabId: String?): GeckoSession? = tabId?.let { sessions[it] }
 
@@ -244,7 +249,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
         tabs.getOrNull(index + direction)?.let { selectTab(it.id) }
     }
 
-    fun closeTab(id: String) {
+    fun closeTab(id: String, undoable: Boolean = true) {
         val s = _state.value
         val tab = s.data.tabs.firstOrNull { it.id == id } ?: return
         val ordered = s.openTabs
@@ -268,7 +273,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
         }
         nextSelected?.let { next -> s.data.tabs.firstOrNull { it.id == next }?.let(::ensureSession) }
         sessions.setActive(nextSelected)
-        message("Tab geschlossen", "Rückgängig") { undoClose() }
+        if (undoable) message("Tab geschlossen", "Rückgängig") { undoClose() }
     }
 
     private fun undoClose() {
@@ -380,13 +385,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
         }, { e -> message("Download fehlgeschlagen: ${e?.message ?: "?"}") })
     }
 
-    private fun startDownload(response: WebResponse, askFirst: Boolean) {
+    private fun startDownload(response: WebResponse, askFirst: Boolean, tabId: String? = null) {
         fun go() {
-            viewModelScope.launch {
-                askForNotificationsOnce()
-                downloads.start(response)
-                message("Download gestartet", "Anzeigen") { setDownloadsOpen(true) }
-            }
+            downloads.start(response)
+            tabId?.let(::closeIfOnlyDownload)
+            message("Download gestartet", "Anzeigen") { setDownloadsOpen(true) }
+            viewModelScope.launch { askForNotificationsOnce() }
         }
         if (!askFirst) return go()
         val info = DownloadStorage.describe(response)
@@ -397,6 +401,18 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
                 if (ok) go() else runCatching { response.body?.close() }
             },
         )
+    }
+
+    /**
+     * A tab that was opened just for this download (link with target=_blank, link from another app)
+     * shows nothing – close it like Chrome does. Tabs with a real page stay open.
+     */
+    private fun closeIfOnlyDownload(tabId: String) {
+        val s = _state.value
+        val tab = s.data.tabs.firstOrNull { it.id == tabId } ?: return
+        if (tab.title.isBlank() && !s.liveOf(tabId).canGoBack) {
+            closeTab(tabId, undoable = false)
+        }
     }
 
     /** Android 13+: progress notifications need POST_NOTIFICATIONS – asked once, at the first download. */
@@ -515,7 +531,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
         updateTab(tabId) { it.copy(url = url) }
     }
 
-    override fun onTitleChange(tabId: String, title: String) = updateTab(tabId) { it.copy(title = title) }
+    override fun onTitleChange(tabId: String, title: String) {
+        if (title.isNotBlank()) restoredBlankTabs.remove(tabId)
+        updateTab(tabId) { it.copy(title = title) }
+    }
 
     override fun onProgress(tabId: String, progress: Int, loading: Boolean) =
         updateLive(tabId) { it.copy(progress = progress, loading = loading) }
@@ -544,7 +563,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
 
     override fun onCloseRequest(tabId: String) = closeTab(tabId)
 
-    override fun onDownload(tabId: String, response: WebResponse) = startDownload(response, askFirst = true)
+    override fun onDownload(tabId: String, response: WebResponse) {
+        if (restoredBlankTabs.remove(tabId)) {
+            // Session restore re-requested a download URL: never start/ask again, just tidy up
+            runCatching { response.body?.close() }
+            closeTab(tabId, undoable = false)
+            return
+        }
+        startDownload(response, askFirst = true, tabId = tabId)
+    }
 
     override fun onContextMenu(tabId: String, element: GeckoSession.ContentDelegate.ContextElement) {
         val media = element.srcUri?.takeIf { element.type != GeckoSession.ContentDelegate.ContextElement.TYPE_NONE }

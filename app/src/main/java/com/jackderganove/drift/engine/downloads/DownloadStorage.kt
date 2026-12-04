@@ -50,11 +50,17 @@ class DownloadStorage(private val context: Context) {
     fun openOutput(uri: Uri, append: Boolean): OutputStream =
         context.contentResolver.openOutputStream(uri, if (append) "wa" else "wt") ?: error("Datei nicht beschreibbar")
 
-    /** Makes a finished file visible to other apps. */
-    fun finish(uri: Uri) {
+    /**
+     * Makes a finished file visible to other apps. Returns the final display name – MediaStore only
+     * resolves duplicates ("a (1).zip") when the item stops being pending.
+     */
+    fun finish(uri: Uri): String? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.authority == MediaStore.AUTHORITY) {
             context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            return context.contentResolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
         }
+        return null
     }
 
     fun delete(uri: Uri) {
