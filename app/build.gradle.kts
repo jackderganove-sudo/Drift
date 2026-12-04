@@ -20,6 +20,7 @@ android {
         targetSdk = 37
         versionCode = System.getenv("DRIFT_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = System.getenv("DRIFT_VERSION_NAME") ?: "0.1.0"
+        buildConfigField("String", "GECKOVIEW_VERSION", "\"${libs.versions.geckoview.get()}\"")
     }
 
     signingConfigs {
