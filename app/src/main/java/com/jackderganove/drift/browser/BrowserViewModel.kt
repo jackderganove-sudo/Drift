@@ -187,6 +187,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
     }
 
     private fun addTab(tab: Tab, select: Boolean) {
+        if (select) captureThumbnail() // preview of the tab we are leaving
         updateData { d -> d.copy(tabs = d.tabs + tab, selectedTabId = if (select) tab.id else d.selectedTabId) }
         if (select) {
             sessions.setActive(tab.id)

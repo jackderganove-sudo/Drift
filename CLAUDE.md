@@ -91,7 +91,7 @@ Exportformat `DriftData` (JSON, `schemaVersion` = 1), Zeitstempel = Unix-Millise
 - `.github/workflows/android.yml`: bei jedem Push Unit-Tests + signierte Release-APKs als Artifact.
   Secrets: `KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
 - Der Keystore liegt lokal außerhalb des Repos in `../Drift-keystore/` (nie committen).
-- Lokal bauen: `./gradlew testReleaseUnitTest assembleDebug` (Debug hat Paket-Suffix `.debug`).
+- Lokal bauen: `./gradlew testDebugUnitTest assembleDebug` (Debug hat Paket-Suffix `.debug`).
 
 ## Arbeitsweise
 

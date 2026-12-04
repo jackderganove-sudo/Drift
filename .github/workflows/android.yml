@@ -1,0 +1,87 @@
+name: Android
+
+# Every push: unit tests + signed release APKs (arm64-v8a for the Pixel, x86_64 for emulators),
+# uploaded as workflow artifacts. The keystore only exists during the build (from secrets).
+on:
+  push:
+    branches: ['**']
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-cleanup: on-success
+
+      - name: Version
+        id: version
+        run: |
+          echo "name=0.1.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "code=$((100 + ${{ github.run_number }}))" >> "$GITHUB_OUTPUT"
+
+      - name: Unit tests
+        run: ./gradlew --console=plain testDebugUnitTest
+
+      - name: Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Secret KEYSTORE_BASE64 fehlt – siehe README (Signierung)."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/drift-release.keystore"
+          test -s "$RUNNER_TEMP/drift-release.keystore"
+
+      - name: Build signed release APKs
+        env:
+          DRIFT_KEYSTORE: ${{ runner.temp }}/drift-release.keystore
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DRIFT_VERSION_NAME: ${{ steps.version.outputs.name }}
+          DRIFT_VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: ./gradlew --console=plain assembleRelease
+
+      - name: Verify signature and collect APKs
+        run: |
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          mkdir -p out
+          for apk in app/build/outputs/apk/release/*.apk; do
+            "$apksigner" verify --print-certs "$apk" | grep -E "Signer #1 certificate (DN|SHA-256)"
+            abi=$(basename "$apk" | sed -E 's/app-(.*)-release\.apk/\1/')
+            cp "$apk" "out/Drift-${{ steps.version.outputs.name }}-$abi.apk"
+          done
+          ls -la out
+          rm -f "$RUNNER_TEMP/drift-release.keystore"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Drift-${{ steps.version.outputs.name }}-arm64-v8a
+          path: out/*arm64-v8a.apk
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Drift-${{ steps.version.outputs.name }}-x86_64
+          path: out/*x86_64.apk
+          retention-days: 7
