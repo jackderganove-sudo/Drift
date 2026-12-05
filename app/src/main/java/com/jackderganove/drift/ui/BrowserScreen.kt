@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -82,7 +83,11 @@ fun BrowserScreen(vm: BrowserViewModel, onExitApp: () -> Unit) {
 
     LaunchedEffect(Unit) {
         vm.messages.collect { msg ->
-            val result = snackbar.showSnackbar(msg.text, msg.actionLabel, withDismissAction = false)
+            // With an action Material 3 would default to "indefinite" – Drift's hints never stay forever
+            val result = snackbar.showSnackbar(
+                msg.text, msg.actionLabel, withDismissAction = false,
+                duration = if (msg.actionLabel == null) SnackbarDuration.Short else SnackbarDuration.Long,
+            )
             if (result == SnackbarResult.ActionPerformed) msg.action?.invoke()
         }
     }
