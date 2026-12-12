@@ -49,6 +49,7 @@ import com.jackderganove.drift.BuildConfig
 import com.jackderganove.drift.data.Settings
 import com.jackderganove.drift.data.ThemeMode
 import com.jackderganove.drift.engine.UboStatus
+import com.jackderganove.drift.model.AUTO_ARCHIVE_CHOICES
 import com.jackderganove.drift.search.Bang
 import com.jackderganove.drift.search.BuiltInBangs
 import com.jackderganove.drift.search.SearchEngine
@@ -65,6 +66,8 @@ class SettingsActions(
     val openUblock: () -> Unit,
     val reinstallUblock: () -> Unit,
     val export: (android.net.Uri) -> Unit,
+    val import: (android.net.Uri, replace: Boolean) -> Unit,
+    val setAutoArchive: (Int?) -> Unit,
     val close: () -> Unit,
 )
 
@@ -76,6 +79,8 @@ fun SettingsScreen(settings: Settings, ubo: UboStatus, actions: SettingsActions)
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let(actions.export)
     }
+    var importUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> importUri = uri }
 
     Column(
         Modifier
@@ -170,9 +175,29 @@ fun SettingsScreen(settings: Settings, ubo: UboStatus, actions: SettingsActions)
                 }
             }
 
+            Section("Auto-Archiv") {
+                Text(
+                    "Nicht angepinnte Tabs, die so lange nicht angesehen wurden, wandern ins Archiv. Geprüft wird beim Öffnen der App.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+                val choices = AUTO_ARCHIVE_CHOICES
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    choices.forEachIndexed { i, hours ->
+                        SegmentedButton(
+                            selected = settings.autoArchiveHours == hours,
+                            onClick = { actions.setAutoArchive(hours) },
+                            shape = SegmentedButtonDefaults.itemShape(i, choices.size),
+                        ) {
+                            Text(when (hours) { null -> "nie"; 24 * 7 -> "7 T"; else -> "$hours h" }, maxLines = 1)
+                        }
+                    }
+                }
+            }
+
             Section("Daten") {
                 Text(
-                    "Tabs, Spaces, Essentials und Lesezeichen als JSON – dasselbe Format wird später von Drift für iPad und Linux gelesen.",
+                    "Spaces, Tabs, Essentials und Lesezeichen als JSON – dasselbe Format liest später Drift für iPad und Linux.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                 )
@@ -180,6 +205,9 @@ fun SettingsScreen(settings: Settings, ubo: UboStatus, actions: SettingsActions)
                     val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
                     exporter.launch("drift-export-$stamp.json")
                 }) { Text("Daten als JSON exportieren") }
+                TextButton(onClick = { importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) {
+                    Text("Daten aus JSON importieren")
+                }
             }
 
             Section("Über Drift") {
@@ -188,6 +216,19 @@ fun SettingsScreen(settings: Settings, ubo: UboStatus, actions: SettingsActions)
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    importUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { importUri = null },
+            title = { Text("Daten importieren") },
+            text = {
+                Text("Zusammenführen: Einträge aus der Datei kommen dazu, gleiche werden aktualisiert.\n\n" +
+                    "Ersetzen: Alle aktuellen Spaces, Tabs und Essentials werden durch die Datei ersetzt.")
+            },
+            confirmButton = { TextButton(onClick = { importUri = null; actions.import(uri, false) }) { Text("Zusammenführen") } },
+            dismissButton = { TextButton(onClick = { importUri = null; actions.import(uri, true) }) { Text("Ersetzen") } },
+        )
     }
 
     if (addBang) {

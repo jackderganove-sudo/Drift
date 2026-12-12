@@ -288,6 +288,8 @@ fun BrowserScreen(vm: BrowserViewModel, onExitApp: () -> Unit) {
                     openUblock = { settingsOpen = false; vm.openUblockSettings() },
                     reinstallUblock = { vm.extensions.install() },
                     export = { vm.exportData(it) },
+                    import = { uri, replace -> vm.importData(uri, replace) },
+                    setAutoArchive = { vm.setAutoArchiveHours(it) },
                     close = { settingsOpen = false },
                 ),
             )
