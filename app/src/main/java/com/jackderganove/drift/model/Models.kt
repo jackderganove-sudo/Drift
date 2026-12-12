@@ -21,6 +21,8 @@ data class Space(
     val color: String = "#7AA2F7",
     val order: Double = 0.0,
     val createdAt: Long = System.currentTimeMillis(),
+    /** Tab that was active when the user last left this space (restored when switching back). */
+    val lastActiveTabId: String? = null,
 )
 
 @Serializable
@@ -36,8 +38,11 @@ data class Tab(
     val lastActiveAt: Long = createdAt,
     val archivedAt: Long? = null,
     val parentId: String? = null,
+    /** Set when this tab belongs to an Essential: it is not listed in the sidebar and never archived. */
+    val essentialId: String? = null,
 ) {
     val isArchived: Boolean get() = archivedAt != null
+    val isEssential: Boolean get() = essentialId != null
 }
 
 @Serializable

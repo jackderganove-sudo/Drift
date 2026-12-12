@@ -34,6 +34,7 @@ Eine getrennte Tab-Gruppe (z. B. „Privat“, „Arbeit“). Phase 1 kennt nur 
 | `color` | String | Akzentfarbe des Spaces |
 | `order` | Double | Position in der Space-Leiste |
 | `createdAt` | Long | Erstellzeit |
+| `lastActiveTabId` | String? | Tab, der beim Verlassen des Spaces aktiv war – wird beim Zurückwechseln wieder ausgewählt (seit Phase 2, Default `null`) |
 
 ## Tab
 
@@ -56,11 +57,20 @@ Eine getrennte Tab-Gruppe (z. B. „Privat“, „Arbeit“). Phase 1 kennt nur 
 | `lastActiveAt` | Long | Zuletzt ausgewählt – Grundlage für Auto-Archiv (Phase 2) |
 | `archivedAt` | Long? | `null` = offen; sonst Zeitpunkt der Archivierung |
 | `parentId` | String? | Tab, aus dem dieser geöffnet wurde (für „zurück zum Eltern-Tab“) |
+| `essentialId` | String? | Gehört der Tab zu einem Essential, steht hier dessen ID: Er erscheint nicht in der Sidebar-Liste und wird nie archiviert (seit Phase 2, Default `null`) |
+
+**Abschnitte in der Sidebar:** angepinnte Tabs (`pinned = true`) oben, darunter „Heute“ (alle übrigen offenen
+Tabs), beide nach `order` sortiert. **Auto-Archiv:** nicht angepinnte Tabs ohne `essentialId`, deren
+`lastActiveAt` länger zurückliegt als die eingestellte Zeit (1 h / 12 h / 24 h / 7 Tage / nie, Standard 12 h,
+gerätelokale Einstellung), bekommen `archivedAt = jetzt`. Der gerade angezeigte Tab wird nie archiviert.
+Ein archivierter Tab behält seine `spaceId`, auch wenn der Space gelöscht wurde; beim Wiederherstellen
+landet er dann im aktiven Space.
 
 ## Essential
 
-Feste Favoriten-Kachel oben in der Sidebar (Phase 2). Öffnet beim Antippen einen eigenen Tab,
-der aber nicht in der Tab-Liste erscheint.
+Feste Favoriten-Kachel oben in der Sidebar (Phase 2), höchstens **12** pro Space sichtbar
+(globale + eigene). Öffnet beim Antippen einen eigenen Tab (`Tab.essentialId` zeigt auf das Essential),
+der nicht in der Tab-Liste erscheint; ist er schon offen, wird zu ihm gesprungen.
 
 | Feld | Typ | Bedeutung |
 |---|---|---|
@@ -95,6 +105,16 @@ Baum aus Ordnern und Links (Lesezeichen sind in Arc/Zen nachrangig, aber nötig 
   "spaces": [ … ], "tabs": [ … ], "essentials": [ … ], "bookmarks": [ … ]
 }
 ```
+
+## Versionen und Import
+
+- Phase 2 hat nur Felder **hinzugefügt** (`Space.lastActiveTabId`, `Tab.essentialId`), darum bleibt `schemaVersion` = 1.
+- Import (`parseDriftData`): Exporte mit höherer `schemaVersion` werden abgelehnt (sonst gingen deren Daten
+  stillschweigend verloren); ältere werden schrittweise migriert. Danach repariert `normalized()` Verweise
+  (mindestens ein Space, gültiger aktiver Space/Tab, offene Tabs nur in existierenden Spaces).
+- Import-Modi: **Ersetzen** (alles durch den Export ersetzen) oder **Zusammenführen** (gleiche IDs werden
+  durch den Export ersetzt, neue hinzugefügt).
+- Referenzimplementierung der Logik: `app/src/main/java/com/jackderganove/drift/model/Workspace.kt` (unit-getestet).
 
 ## Was **nicht** ins portable Modell gehört
 
