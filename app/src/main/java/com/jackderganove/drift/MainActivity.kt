@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity(), ActivityBridge {
                 applyFullscreen(state.fullscreen, state.fullscreenLandscape)
             }
 
-            DriftTheme(themeMode = settings.themeMode, materialYou = settings.materialYou) {
+            DriftTheme(themeMode = settings.themeMode, materialYou = settings.materialYou, accentHex = state.activeSpace.color) {
                 BrowserScreen(vm, onExitApp = { moveTaskToBack(true) })
             }
         }

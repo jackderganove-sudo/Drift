@@ -7,6 +7,30 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import com.jackderganove.drift.model.Space
+import com.jackderganove.drift.model.archivedTabs
+import com.jackderganove.drift.model.spacesSorted
+import com.jackderganove.drift.model.visibleEssentials
+import com.jackderganove.drift.ui.tabs.CollapsedSidebar
+import com.jackderganove.drift.ui.tabs.Sidebar
+import com.jackderganove.drift.ui.tabs.spaceColor
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,7 +79,6 @@ import com.jackderganove.drift.engine.UboStatus
 import com.jackderganove.drift.engine.downloads.DownloadStatus
 import com.jackderganove.drift.engine.downloads.progressFraction
 import com.jackderganove.drift.ui.tabs.TabActions
-import com.jackderganove.drift.ui.tabs.TabGrid
 import com.jackderganove.drift.ui.tabs.TabOverviewState
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
@@ -69,6 +92,9 @@ fun BrowserScreen(vm: BrowserViewModel, onExitApp: () -> Unit) {
     val thumbnails by vm.thumbnails.collectAsStateWithLifecycle()
     val ubo by vm.extensions.status.collectAsStateWithLifecycle()
     val downloads by vm.downloads.items.collectAsStateWithLifecycle()
+    val favicons by vm.favicons.icons.collectAsStateWithLifecycle()
+    // Tablets/landscape: docked sidebar (WindowSizeClass "expanded" starts at 840 dp)
+    val wide = LocalConfiguration.current.screenWidthDp >= 840
     val running = downloads.filter { it.status == DownloadStatus.RUNNING }
     val downloadProgress: Float? = when {
         running.isEmpty() -> null
@@ -100,6 +126,41 @@ fun BrowserScreen(vm: BrowserViewModel, onExitApp: () -> Unit) {
         edit = AddressEditState(editing = true, newTab = true)
     }
 
+    val data = state.data
+    val overview = TabOverviewState(
+        tabs = state.openTabs,
+        selectedTabId = data.selectedTabId,
+        thumbnails = thumbnails,
+        spaces = data.spacesSorted,
+        activeSpaceId = data.activeSpaceId,
+        essentials = data.visibleEssentials(data.activeSpaceId),
+        favicons = favicons,
+        archivedCount = data.archivedTabs.size,
+        selectedEssentialId = selected?.essentialId,
+    )
+    val tabActions = object : TabActions {
+        override fun select(id: String) = vm.selectTab(id)
+        override fun close(id: String) = vm.closeTab(id)
+        override fun newTab() = startNewTab()
+        override fun closeAll() = vm.closeAllTabs()
+        override fun dismiss() = vm.setOverviewOpen(false)
+        override fun move(tabId: String, toSpaceId: String, pinned: Boolean, beforeTabId: String?) = vm.moveTab(tabId, toSpaceId, pinned, beforeTabId)
+        override fun setPinned(tabId: String, pinned: Boolean) = vm.setPinned(tabId, pinned)
+        override fun addEssential(tabId: String, global: Boolean) = vm.addEssential(tabId, global)
+        override fun openEssential(id: String) { vm.openEssential(id); vm.setOverviewOpen(false) }
+        override fun removeEssential(id: String) = vm.removeEssential(id)
+        override fun switchSpace(id: String) = vm.switchSpace(id)
+        override fun createSpace(name: String, icon: String, color: String) = vm.createSpace(name, icon, color)
+        override fun editSpace(id: String, name: String, icon: String, color: String) = vm.updateSpace(id, name, icon, color)
+        override fun deleteSpace(id: String) = vm.deleteSpace(id)
+        override fun moveSpace(id: String, toIndex: Int) = vm.moveSpace(id, toIndex)
+        override fun openArchive() = vm.setArchiveOpen(true)
+        override fun requestFavicon(url: String) = vm.requestFavicon(url)
+    }
+    fun openSidebar() {
+        if (wide) vm.setSidebarCollapsed(false) else vm.setOverviewOpen(true)
+    }
+
     // Back: address bar → settings → browser (fullscreen, overview, history …) → leave app
     BackHandler {
         when {
@@ -110,9 +171,21 @@ fun BrowserScreen(vm: BrowserViewModel, onExitApp: () -> Unit) {
     }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+      Row(Modifier.fillMaxSize()) {
+        if (wide && !state.fullscreen) {
+            val sideModifier = Modifier.statusBarsPadding().windowInsetsPadding(WindowInsets.navigationBars)
+            AnimatedContent(settings.sidebarCollapsed, label = "sidebarCollapse") { collapsed ->
+                if (collapsed) {
+                    CollapsedSidebar(overview, tabActions, onExpand = { vm.setSidebarCollapsed(false) }, modifier = sideModifier)
+                } else {
+                    Sidebar(overview, tabActions, modifier = sideModifier.width(300.dp), onCollapse = { vm.setSidebarCollapsed(true) })
+                }
+            }
+        }
         Column(
             Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxHeight()
                 .then(
                     if (state.fullscreen) Modifier else Modifier.windowInsetsPadding(
                         WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom),
@@ -144,7 +217,8 @@ fun BrowserScreen(vm: BrowserViewModel, onExitApp: () -> Unit) {
                     onEditChange = { edit = it },
                     onSubmit = vm::submit,
                     onReloadOrStop = vm::reloadOrStop,
-                    onTabsClick = { vm.setOverviewOpen(true) },
+                    onTabsClick = { if (wide) vm.setSidebarCollapsed(!settings.sidebarCollapsed) else vm.setOverviewOpen(true) },
+                    onTabsSwipeRight = ::openSidebar,
                     onMenuClick = { menuOpen = true },
                     onSwipeTab = vm::switchSpaceAdjacent,
                     downloadProgress = downloadProgress,
@@ -152,21 +226,31 @@ fun BrowserScreen(vm: BrowserViewModel, onExitApp: () -> Unit) {
                 )
             }
         }
+      }
+
+        SpaceSwitchIndicator(state.activeSpace, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 80.dp))
+
+        if (!wide) {
+            SidebarPanel(visible = state.overviewOpen, onDismiss = { vm.setOverviewOpen(false) }) {
+                Sidebar(overview, tabActions)
+            }
+        }
 
         AnimatedVisibility(
-            visible = state.overviewOpen,
+            visible = state.archiveOpen,
             enter = slideInVertically { it / 3 } + fadeIn(),
             exit = slideOutVertically { it / 3 } + fadeOut(),
         ) {
-            TabGrid(
-                state = TabOverviewState(state.openTabs, state.data.selectedTabId, thumbnails),
-                actions = object : TabActions {
-                    override fun select(id: String) = vm.selectTab(id)
-                    override fun close(id: String) = vm.closeTab(id)
-                    override fun newTab() = startNewTab()
-                    override fun closeAll() = vm.closeAllTabs()
-                    override fun dismiss() = vm.setOverviewOpen(false)
-                },
+            ArchiveScreen(
+                tabs = data.archivedTabs,
+                spaces = data.spaces,
+                favicons = favicons,
+                actions = ArchiveActions(
+                    restore = vm::restoreTab,
+                    delete = vm::deleteArchivedTab,
+                    clear = vm::clearArchive,
+                    close = { vm.setArchiveOpen(false) },
+                ),
             )
         }
 
@@ -331,5 +415,65 @@ private fun CrashedOverlay(onReload: () -> Unit) {
         Text("Dieser Tab ist abgestürzt", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(16.dp))
         Button(onClick = onReload) { Text("Neu laden") }
+    }
+}
+
+
+/** Phone: the sidebar slides in from the left over a scrim (no edge swipe – that is Android's back gesture). */
+@Composable
+private fun SidebarPanel(visible: Boolean, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    AnimatedVisibility(visible, enter = fadeIn(), exit = fadeOut()) {
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
+        )
+    }
+    AnimatedVisibility(
+        visible,
+        enter = slideInHorizontally(tween(260)) { -it },
+        exit = slideOutHorizontally(tween(200)) { -it },
+    ) {
+        BoxWithConstraints(Modifier.fillMaxHeight()) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .width(minOf(340.dp, maxWidth * 0.86f))
+                    .clip(RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp))
+                    .background(MaterialTheme.colorScheme.background)
+                    .statusBarsPadding()
+                    .windowInsetsPadding(WindowInsets.navigationBars),
+            ) { content() }
+        }
+    }
+}
+
+/** Short "🌊 Privat" chip in the space colour whenever the active space changes. */
+@Composable
+private fun SpaceSwitchIndicator(space: Space, modifier: Modifier = Modifier) {
+    var shown by remember { mutableStateOf<Space?>(null) }
+    var first by remember { mutableStateOf(true) }
+    LaunchedEffect(space.id) {
+        if (first) { first = false; return@LaunchedEffect }
+        shown = space
+        delay(1200)
+        shown = null
+    }
+    AnimatedVisibility(
+        visible = shown != null,
+        modifier = modifier,
+        enter = fadeIn() + slideInVertically { it / 2 } + scaleIn(initialScale = 0.9f),
+        exit = fadeOut() + slideOutVertically { it / 2 },
+    ) {
+        val s = shown ?: space
+        val c = spaceColor(s.color, MaterialTheme.colorScheme.primary)
+        Row(
+            Modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .border(1.5.dp, c, RoundedCornerShape(24.dp)).padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(s.icon, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.width(10.dp))
+            Text(s.name, color = c, style = MaterialTheme.typography.titleSmall)
+        }
     }
 }

@@ -50,24 +50,54 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jackderganove.drift.engine.hostOf
+import com.jackderganove.drift.model.Essential
+import com.jackderganove.drift.model.Space
 import com.jackderganove.drift.model.Tab
 
 /**
- * Everything a tab overview needs. Phase 1 renders it as [TabGrid]; phase 2 renders the same
- * state/actions as the Arc/Zen sidebar (plus spaces & essentials), without touching the ViewModel.
+ * Everything a tab overview needs. Phase 1 rendered it as [TabGrid]; phase 2 renders the same
+ * state/actions as the Arc/Zen [Sidebar] (plus spaces, essentials, archive). The extra members
+ * have defaults, so the grid still works with the minimal set.
  */
 data class TabOverviewState(
+    /** Listed tabs of the active space, sidebar order (pinned first, then today). */
     val tabs: List<Tab>,
     val selectedTabId: String?,
     val thumbnails: Map<String, Bitmap>,
-)
+    val spaces: List<Space> = emptyList(),
+    val activeSpaceId: String = "",
+    val essentials: List<Essential> = emptyList(),
+    /** Site icons by host (FaviconStore.hostKey). */
+    val favicons: Map<String, Bitmap> = emptyMap(),
+    val archivedCount: Int = 0,
+    /** Essential whose tab is currently on screen (highlighted in the grid). */
+    val selectedEssentialId: String? = null,
+) {
+    val activeSpace: Space? get() = spaces.firstOrNull { it.id == activeSpaceId }
+    val pinned: List<Tab> get() = tabs.filter { it.pinned }
+    val today: List<Tab> get() = tabs.filterNot { it.pinned }
+}
 
 interface TabActions {
     fun select(id: String)
     fun close(id: String)
     fun newTab()
+    /** Phase 2: clears the "today" section of the active space. */
     fun closeAll()
     fun dismiss()
+
+    fun move(tabId: String, toSpaceId: String, pinned: Boolean, beforeTabId: String?) {}
+    fun setPinned(tabId: String, pinned: Boolean) {}
+    fun addEssential(tabId: String, global: Boolean) {}
+    fun openEssential(id: String) {}
+    fun removeEssential(id: String) {}
+    fun switchSpace(id: String) {}
+    fun createSpace(name: String, icon: String, color: String) {}
+    fun editSpace(id: String, name: String, icon: String, color: String) {}
+    fun deleteSpace(id: String) {}
+    fun moveSpace(id: String, toIndex: Int) {}
+    fun openArchive() {}
+    fun requestFavicon(url: String) {}
 }
 
 /** Phase 1 tab overview: a calm two-column grid of cards. */

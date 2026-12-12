@@ -12,7 +12,11 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -118,16 +122,25 @@ fun isDarkTheme(mode: ThemeMode): Boolean = when (mode) {
     ThemeMode.SYSTEM -> isSystemInDarkTheme()
 }
 
+/**
+ * [accentHex] = colour of the active space; it replaces the primary colour (animated), so switching
+ * spaces recolours the app. With Material You the wallpaper colours win.
+ */
 @Composable
-fun DriftTheme(themeMode: ThemeMode, materialYou: Boolean, content: @Composable () -> Unit) {
+fun DriftTheme(themeMode: ThemeMode, materialYou: Boolean, accentHex: String? = null, content: @Composable () -> Unit) {
     val dark = isDarkTheme(themeMode)
     val context = LocalContext.current
-    val scheme: ColorScheme = when {
+    val base: ColorScheme = when {
         materialYou && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         dark -> DarkScheme
         else -> LightScheme
     }
+    val accent = accentHex?.takeUnless { materialYou && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }
+        ?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() }
+        ?.let { if (dark) it else lerp(it, Color.Black, 0.25f) } // keep contrast on light backgrounds
+    val primary by animateColorAsState(accent ?: base.primary, animationSpec = tween(450), label = "accent")
+    val scheme = base.copy(primary = primary)
     MaterialTheme(colorScheme = scheme, shapes = DriftShapes, typography = DriftTypography) {
         // Text outside of a Surface would otherwise default to black
         CompositionLocalProvider(LocalContentColor provides scheme.onBackground, content = content)

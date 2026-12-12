@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,7 +77,8 @@ fun displayUrl(url: String?): String = when {
 
 /**
  * Minimal Zen-style bottom bar: [tabs] ( site pill ) [menu].
- * Gestures on the pill: swipe left/right = previous/next tab, swipe up = tab overview.
+ * Gestures on the pill: swipe left/right = previous/next space, swipe up = sidebar.
+ * On the tab counter: tap or swipe right = sidebar. (Never the screen edge: that is Android's back gesture.)
  */
 @Composable
 fun AddressBar(
@@ -97,6 +99,8 @@ fun AddressBar(
     /** Shown as a small ring while downloads run: null = none, NaN = size unknown, else 0..1 */
     downloadProgress: Float? = null,
     onDownloadsClick: () -> Unit = {},
+    /** Swipe right starting on the tab counter (opens the sidebar). */
+    onTabsSwipeRight: () -> Unit = onTabsClick,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -119,7 +123,7 @@ fun AddressBar(
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!edit.editing) {
-                TabCountButton(tabCount, onTabsClick)
+                TabCountButton(tabCount, onTabsClick, onTabsSwipeRight)
             }
             Box(
                 Modifier
@@ -173,12 +177,19 @@ private fun DownloadRing(progress: Float, onClick: () -> Unit) {
 }
 
 @Composable
-private fun TabCountButton(count: Int, onClick: () -> Unit) {
+private fun TabCountButton(count: Int, onClick: () -> Unit, onSwipeRight: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Box(
         Modifier
             .size(44.dp)
             .clip(RoundedCornerShape(14.dp))
+            .pointerInput(Unit) {
+                var dx = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { dx = 0f },
+                    onDragEnd = { if (dx > 40.dp.toPx()) onSwipeRight() },
+                ) { change, amount -> change.consume(); dx += amount }
+            }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
