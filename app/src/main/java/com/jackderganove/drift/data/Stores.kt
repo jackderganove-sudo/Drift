@@ -70,6 +70,10 @@ data class Settings(
     val customBangs: List<Bang> = emptyList(),
     val lastExtensionUpdateCheck: Long = 0,
     val notificationsAsked: Boolean = false,
+    /** Auto-archive after this many hours of inactivity; null = never. */
+    val autoArchiveHours: Int? = com.jackderganove.drift.model.DEFAULT_AUTO_ARCHIVE_HOURS,
+    /** Wide screens: sidebar collapsed to icons. */
+    val sidebarCollapsed: Boolean = false,
 )
 
 private val Context.dataStore by preferencesDataStore("settings")
@@ -82,6 +86,9 @@ class SettingsRepository(private val context: Context) {
         val bangs = stringPreferencesKey("custom_bangs")
         val extUpdate = longPreferencesKey("last_extension_update_check")
         val notificationsAsked = booleanPreferencesKey("notifications_asked")
+        /** -1 = never */
+        val autoArchive = androidx.datastore.preferences.core.intPreferencesKey("auto_archive_hours")
+        val sidebarCollapsed = booleanPreferencesKey("sidebar_collapsed")
     }
 
     private val bangList = ListSerializer(Bang.serializer())
@@ -95,6 +102,12 @@ class SettingsRepository(private val context: Context) {
         customBangs = this[Keys.bangs]?.let { runCatching { DriftJson.decodeFromString(bangList, it) }.getOrNull() }.orEmpty(),
         lastExtensionUpdateCheck = this[Keys.extUpdate] ?: 0,
         notificationsAsked = this[Keys.notificationsAsked] ?: false,
+        autoArchiveHours = when (val h = this[Keys.autoArchive]) {
+            null -> com.jackderganove.drift.model.DEFAULT_AUTO_ARCHIVE_HOURS
+            -1 -> null
+            else -> h
+        },
+        sidebarCollapsed = this[Keys.sidebarCollapsed] ?: false,
     )
 
     suspend fun setSearchEngine(id: String) = context.dataStore.edit { it[Keys.engine] = id }
@@ -102,6 +115,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun setMaterialYou(enabled: Boolean) = context.dataStore.edit { it[Keys.materialYou] = enabled }
     suspend fun setCustomBangs(bangs: List<Bang>) =
         context.dataStore.edit { it[Keys.bangs] = DriftJson.encodeToString(bangList, bangs) }
+
+    suspend fun setAutoArchiveHours(hours: Int?) = context.dataStore.edit { it[Keys.autoArchive] = hours ?: -1 }
+    suspend fun setSidebarCollapsed(collapsed: Boolean) = context.dataStore.edit { it[Keys.sidebarCollapsed] = collapsed }
 
     suspend fun markNotificationsAsked() = context.dataStore.edit { it[Keys.notificationsAsked] = true }
 

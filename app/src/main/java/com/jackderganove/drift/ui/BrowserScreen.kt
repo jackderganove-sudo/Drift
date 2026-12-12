@@ -146,7 +146,7 @@ fun BrowserScreen(vm: BrowserViewModel, onExitApp: () -> Unit) {
                     onReloadOrStop = vm::reloadOrStop,
                     onTabsClick = { vm.setOverviewOpen(true) },
                     onMenuClick = { menuOpen = true },
-                    onSwipeTab = vm::selectAdjacent,
+                    onSwipeTab = vm::switchSpaceAdjacent,
                     downloadProgress = downloadProgress,
                     onDownloadsClick = { vm.setDownloadsOpen(true) },
                 )

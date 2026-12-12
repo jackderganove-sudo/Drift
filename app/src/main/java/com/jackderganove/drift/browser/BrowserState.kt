@@ -1,7 +1,10 @@
 package com.jackderganove.drift.browser
 
 import com.jackderganove.drift.model.DriftData
+import com.jackderganove.drift.model.Space
 import com.jackderganove.drift.model.Tab
+import com.jackderganove.drift.model.activeSpace
+import com.jackderganove.drift.model.orderedTabs
 
 /** Runtime-only state of a tab (never persisted). */
 data class LiveTab(
@@ -30,15 +33,16 @@ data class BrowserState(
     val fullscreenLandscape: Boolean? = null,
     val overviewOpen: Boolean = false,
     val downloadsOpen: Boolean = false,
+    val archiveOpen: Boolean = false,
     val contextMenu: ContextMenuState? = null,
 ) {
     val selectedTab: Tab? get() = data.tabs.firstOrNull { it.id == data.selectedTabId }
 
-    /** Tabs of the active space, in display order (what the tab overview / later the sidebar shows). */
+    /** Tabs listed for the active space in sidebar order (pinned, then today; no essentials/archived). */
     val openTabs: List<Tab>
-        get() = data.tabs
-            .filter { it.spaceId == data.activeSpaceId && !it.isArchived }
-            .sortedBy { it.order }
+        get() = data.orderedTabs(data.activeSpaceId)
+
+    val activeSpace: Space get() = data.activeSpace
 
     fun liveOf(tabId: String?): LiveTab = tabId?.let { live[it] } ?: LiveTab()
 }

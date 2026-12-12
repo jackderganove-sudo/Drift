@@ -24,6 +24,7 @@ import com.jackderganove.drift.engine.downloads.DownloadItem
 import com.jackderganove.drift.engine.downloads.DownloadManager
 import com.jackderganove.drift.engine.downloads.DownloadStorage
 import com.jackderganove.drift.engine.ExtensionManager
+import com.jackderganove.drift.engine.FaviconStore
 import com.jackderganove.drift.engine.GeckoEngine
 import com.jackderganove.drift.engine.PermissionHandler
 import com.jackderganove.drift.engine.PromptHandler
@@ -33,13 +34,38 @@ import com.jackderganove.drift.engine.TabSessionManager
 import com.jackderganove.drift.engine.UiPrompt
 import com.jackderganove.drift.engine.hostOf
 import com.jackderganove.drift.model.DriftData
+import com.jackderganove.drift.model.EssentialResult
+import com.jackderganove.drift.model.MAX_ESSENTIALS
+import com.jackderganove.drift.model.UnsupportedSchemaException
+import com.jackderganove.drift.model.addEssentialFromTab
+import com.jackderganove.drift.model.addSpace
+import com.jackderganove.drift.model.adjacentSpace
+import com.jackderganove.drift.model.archiveStale
+import com.jackderganove.drift.model.clearArchive
+import com.jackderganove.drift.model.deleteSpace
+import com.jackderganove.drift.model.essentialTab
+import com.jackderganove.drift.model.mergedWith
+import com.jackderganove.drift.model.moveSpace
+import com.jackderganove.drift.model.moveTab
+import com.jackderganove.drift.model.normalized
+import com.jackderganove.drift.model.orderedTabs
+import com.jackderganove.drift.model.parseDriftData
+import com.jackderganove.drift.model.removeEssential
+import com.jackderganove.drift.model.restoreTab
+import com.jackderganove.drift.model.select
+import com.jackderganove.drift.model.setPinned
+import com.jackderganove.drift.model.switchSpace
+import com.jackderganove.drift.model.todayTabs
+import com.jackderganove.drift.model.updateSpace
 import com.jackderganove.drift.model.Tab
 import com.jackderganove.drift.model.nextOrder
 import com.jackderganove.drift.search.Bang
 import com.jackderganove.drift.search.BangRegistry
 import com.jackderganove.drift.search.InputResolver
 import com.jackderganove.drift.search.SearchEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -73,6 +99,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
     private val store = SessionStore(app)
     private val settingsRepo = SettingsRepository(app)
     val downloads = DownloadManager.get(app)
+    val favicons = FaviconStore(app, runtime)
 
     val prompts = PromptQueue()
 
@@ -117,11 +144,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
 
     init {
         viewModelScope.launch {
-            val (data, engine) = store.load()
+            val (loaded, engine) = store.load()
             engineState.putAll(engine)
+            val data = loaded.normalized()
             _state.update { it.copy(ready = true, data = data) }
-            data.selectedTabId?.let { id -> data.tabs.firstOrNull { it.id == id }?.let(::ensureSession) }
-            sessions.setActive(data.selectedTabId)
+            runAutoArchive(settingsRepo.settings.first().autoArchiveHours)
+            _state.value.selectedTab?.let(::ensureSession)
+            sessions.setActive(_state.value.data.selectedTabId)
             pendingUrls.toList().also { pendingUrls.clear() }.forEach { openTab(it, external = true) }
 
             val s = settingsRepo.settings.first()
@@ -195,14 +224,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
         return Tab(
             spaceId = d.activeSpaceId,
             url = url,
-            order = nextOrder(d.tabs.filter { it.spaceId == d.activeSpaceId }.map { it.order }),
+            order = nextOrder(d.todayTabs(d.activeSpaceId).map { it.order }),
             parentId = parentId,
         )
     }
 
     private fun addTab(tab: Tab, select: Boolean) {
         if (select) captureThumbnail() // preview of the tab we are leaving
-        updateData { d -> d.copy(tabs = d.tabs + tab, selectedTabId = if (select) tab.id else d.selectedTabId) }
+        val now = System.currentTimeMillis()
+        updateData { d -> d.copy(tabs = d.tabs + tab).let { if (select) it.select(tab.id, now) else it } }
         if (select) {
             sessions.setActive(tab.id)
             _state.update { it.copy(overviewOpen = false) }
@@ -231,23 +261,146 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
             updateLive(id) { it.copy(crashed = false) }
         }
         ensureSession(tab)
-        updateData { d ->
-            d.copy(
-                selectedTabId = id,
-                tabs = d.tabs.map { if (it.id == id) it.copy(lastActiveAt = System.currentTimeMillis()) else it },
-            )
-        }
+        updateData { it.select(id, System.currentTimeMillis()) }
         sessions.setActive(id)
-        _state.update { it.copy(overviewOpen = false) }
+        _state.update { it.copy(overviewOpen = false, archiveOpen = false) }
     }
 
-    /** Swipe on the address bar: +1 = next tab, -1 = previous tab. */
-    fun selectAdjacent(direction: Int) {
-        val s = _state.value
-        val tabs = s.openTabs
-        val index = tabs.indexOfFirst { it.id == s.data.selectedTabId }
-        tabs.getOrNull(index + direction)?.let { selectTab(it.id) }
+    // region spaces
+
+    /** Swipe left/right on the address bar: +1 = next space, -1 = previous space (wraps around). */
+    fun switchSpaceAdjacent(direction: Int) {
+        _state.value.data.adjacentSpace(direction)?.let { switchSpace(it.id) }
     }
+
+    fun switchSpace(spaceId: String) {
+        if (spaceId == _state.value.data.activeSpaceId) return
+        captureThumbnail()
+        updateData { it.switchSpace(spaceId) }
+        afterSelectionChanged()
+    }
+
+    fun createSpace(name: String, icon: String, color: String) {
+        val (data, space) = _state.value.data.addSpace(name, icon, color, System.currentTimeMillis())
+        _state.update { it.copy(data = data) }
+        switchSpace(space.id)
+    }
+
+    fun updateSpace(spaceId: String, name: String, icon: String, color: String) =
+        updateData { it.updateSpace(spaceId, name, icon, color) }
+
+    fun moveSpace(spaceId: String, toIndex: Int) = updateData { it.moveSpace(spaceId, toIndex) }
+
+    /** Deletes a space after the UI asked; its tabs go to the archive. */
+    fun deleteSpace(spaceId: String) {
+        val (data, closed) = _state.value.data.deleteSpace(spaceId, System.currentTimeMillis())
+        if (data === _state.value.data) return
+        val removed = closed.filter { id -> data.tabs.none { it.id == id } }
+        closed.forEach { sessions.close(it) }
+        removed.forEach { engineState.remove(it) }
+        _thumbnails.update { it - closed }
+        _state.update { it.copy(data = data, live = it.live - closed) }
+        afterSelectionChanged()
+        message("Space gelöscht – ${closed.size - removed.size} Tabs im Archiv")
+    }
+
+    // endregion
+
+    // region tab organisation
+
+    /** Drag & drop in the sidebar or "In Space verschieben". */
+    fun moveTab(tabId: String, toSpaceId: String, pinned: Boolean, beforeTabId: String?) {
+        val selectedBefore = _state.value.data.selectedTabId
+        updateData { it.moveTab(tabId, toSpaceId, pinned, beforeTabId) }
+        if (_state.value.data.selectedTabId != selectedBefore) afterSelectionChanged()
+    }
+
+    fun setPinned(tabId: String, pinned: Boolean) = updateData { it.setPinned(tabId, pinned) }
+
+    /** Makes the selected tab's session exist and be the active one (after space switch, delete …). */
+    private fun afterSelectionChanged() {
+        _state.value.selectedTab?.let(::ensureSession)
+        sessions.setActive(_state.value.data.selectedTabId)
+    }
+
+    // endregion
+
+    // region essentials
+
+    fun addEssential(tabId: String, global: Boolean) {
+        when (val r = _state.value.data.addEssentialFromTab(tabId, global)) {
+            is EssentialResult.Added -> {
+                _state.update { it.copy(data = r.data) }
+                favicons.request(r.essential.url)
+                message("${r.essential.title.take(40)} ist jetzt ein Essential")
+            }
+            EssentialResult.Full -> message("Höchstens $MAX_ESSENTIALS Essentials pro Space")
+            EssentialResult.NotFound -> Unit
+        }
+    }
+
+    fun removeEssential(essentialId: String) = updateData { it.removeEssential(essentialId) }
+
+    /** Tap on an Essential: jump to its tab, or open it. */
+    fun openEssential(essentialId: String) {
+        val d = _state.value.data
+        val essential = d.essentials.firstOrNull { it.id == essentialId } ?: return
+        val existing = d.essentialTab(essentialId)
+        if (existing != null) return selectTab(existing.id)
+        val tab = Tab(spaceId = d.activeSpaceId, url = essential.url, title = essential.title,
+            faviconUrl = essential.faviconUrl, essentialId = essentialId)
+        sessions.create(tab.id).loadUri(essential.url)
+        addTab(tab, select = true)
+    }
+
+    // endregion
+
+    // region archive
+
+    fun setArchiveOpen(open: Boolean) = _state.update { it.copy(archiveOpen = open) }
+
+    /** Called on app start and whenever the app comes back to the foreground. */
+    fun onAppForeground() {
+        if (_state.value.ready) runAutoArchive(settings.value.autoArchiveHours)
+    }
+
+    private fun runAutoArchive(hours: Int?) {
+        val d = _state.value.data
+        val (data, archived) = d.archiveStale(System.currentTimeMillis(), hours?.let { it * 3_600_000L }, keepTabId = d.selectedTabId)
+        if (archived.isEmpty()) return
+        archived.forEach { sessions.close(it) }   // engine state stays for a later restore
+        _thumbnails.update { it - archived }
+        _state.update { it.copy(data = data, live = it.live - archived) }
+        afterSelectionChanged()
+        Log.i("Drift", "Auto-archived ${archived.size} tabs")
+    }
+
+    fun restoreTab(tabId: String) {
+        updateData { it.restoreTab(tabId, System.currentTimeMillis()) }
+        afterSelectionChanged()
+        _state.update { it.copy(archiveOpen = false, overviewOpen = false) }
+    }
+
+    fun deleteArchivedTab(tabId: String) {
+        engineState.remove(tabId)
+        updateData { d -> d.copy(tabs = d.tabs.filterNot { it.id == tabId && it.isArchived }) }
+    }
+
+    fun clearArchive() {
+        val (data, removed) = _state.value.data.clearArchive()
+        removed.forEach { engineState.remove(it) }
+        _state.update { it.copy(data = data) }
+        engineStateVersion.update { it + 1 }
+    }
+
+    fun setAutoArchiveHours(hours: Int?) = viewModelScope.launch {
+        settingsRepo.setAutoArchiveHours(hours)
+        runAutoArchive(hours)
+    }
+
+    fun setSidebarCollapsed(collapsed: Boolean) = viewModelScope.launch { settingsRepo.setSidebarCollapsed(collapsed) }
+
+    // endregion
 
     fun closeTab(id: String, undoable: Boolean = true) {
         val s = _state.value
@@ -268,7 +421,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
             st.copy(
                 live = st.live - id,
                 fullscreen = if (st.data.selectedTabId == id) false else st.fullscreen,
-                data = st.data.copy(tabs = st.data.tabs.filterNot { it.id == id }, selectedTabId = nextSelected),
+                data = st.data.copy(
+                    tabs = st.data.tabs.filterNot { it.id == id },
+                    selectedTabId = nextSelected,
+                    spaces = st.data.spaces.map { sp -> if (sp.lastActiveTabId == id) sp.copy(lastActiveTabId = nextSelected) else sp },
+                ),
             )
         }
         nextSelected?.let { next -> s.data.tabs.firstOrNull { it.id == next }?.let(::ensureSession) }
@@ -285,14 +442,20 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
         sessions.setActive(tab.id)
     }
 
+    /** "Heute leeren": closes the unpinned tabs of the active space (pinned tabs and Essentials stay). */
     fun closeAllTabs() {
-        sessions.closeAll()
-        engineState.clear()
-        externalTabs.clear()
-        _thumbnails.value = emptyMap()
+        val d = _state.value.data
+        val ids = d.todayTabs(d.activeSpaceId).map { it.id }.toSet()
+        ids.forEach { sessions.close(it); engineState.remove(it); externalTabs.remove(it) }
+        _thumbnails.update { it - ids }
         _state.update { st ->
-            st.copy(live = emptyMap(), data = st.data.copy(tabs = st.data.tabs.filter { it.spaceId != st.data.activeSpaceId }, selectedTabId = null))
+            val tabs = st.data.tabs.filterNot { it.id in ids }
+            st.copy(live = st.live - ids, data = st.data.copy(tabs = tabs,
+                selectedTabId = st.data.selectedTabId.takeUnless { it in ids },
+                spaces = st.data.spaces.map { if (it.lastActiveTabId in ids) it.copy(lastActiveTabId = null) else it },
+            ).let { data -> if (data.selectedTabId == null) data.copy(selectedTabId = data.orderedTabs(data.activeSpaceId).firstOrNull()?.id) else data })
         }
+        afterSelectionChanged()
     }
 
     fun setOverviewOpen(open: Boolean) {
@@ -340,6 +503,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
         when {
             s.contextMenu != null -> dismissContextMenu()
             s.downloadsOpen -> setDownloadsOpen(false)
+            s.archiveOpen -> setArchiveOpen(false)
             s.fullscreen -> exitFullscreen()
             s.overviewOpen -> setOverviewOpen(false)
             else -> {
@@ -498,6 +662,32 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
             .onFailure { message("Export fehlgeschlagen: ${it.message}") }
     }
 
+    /** Import of an exported JSON file: [replace] = replace everything, otherwise merge by id. */
+    fun importData(source: Uri, replace: Boolean) = viewModelScope.launch {
+        val result = runCatching {
+            val text = withContext(Dispatchers.IO) {
+                context.contentResolver.openInputStream(source)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+            }
+            parseDriftData(text)
+        }
+        val imported = result.getOrElse { e ->
+            message(if (e is UnsupportedSchemaException) e.message!! else "Import fehlgeschlagen: keine gültige Drift-Datei")
+            return@launch
+        }
+        if (replace) {
+            sessions.closeAll()
+            engineState.clear()
+            externalTabs.clear()
+            _thumbnails.value = emptyMap()
+            _state.update { it.copy(data = imported, live = emptyMap()) }
+        } else {
+            _state.update { it.copy(data = it.data.mergedWith(imported)) }
+        }
+        afterSelectionChanged()
+        val d = _state.value.data
+        message("Importiert: ${d.spaces.size} Spaces, ${d.tabs.count { !it.isArchived }} Tabs, ${d.essentials.size} Essentials")
+    }
+
     /** Called from Activity.onStop: write immediately, independent of the ViewModel's lifetime. */
     fun flush() {
         val data = _state.value.data
@@ -536,8 +726,23 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), TabEvents {
         updateTab(tabId) { it.copy(title = title) }
     }
 
-    override fun onProgress(tabId: String, progress: Int, loading: Boolean) =
+    override fun onProgress(tabId: String, progress: Int, loading: Boolean) {
         updateLive(tabId) { it.copy(progress = progress, loading = loading) }
+        if (!loading) _state.value.data.tabs.firstOrNull { it.id == tabId }?.let { requestFavicon(it.url) }
+    }
+
+    /** Loads the site icon and remembers its URL on every tab/essential of that host (portable field). */
+    fun requestFavicon(url: String) {
+        if (!url.startsWith("http")) return
+        favicons.request(url) { host, iconUrl ->
+            updateData { d ->
+                d.copy(
+                    tabs = d.tabs.map { if (it.faviconUrl == null && FaviconStore.hostKey(it.url) == host) it.copy(faviconUrl = iconUrl) else it },
+                    essentials = d.essentials.map { if (it.faviconUrl == null && FaviconStore.hostKey(it.url) == host) it.copy(faviconUrl = iconUrl) else it },
+                )
+            }
+        }
+    }
 
     override fun onNavigationState(tabId: String, canGoBack: Boolean?, canGoForward: Boolean?) =
         updateLive(tabId) { it.copy(canGoBack = canGoBack ?: it.canGoBack, canGoForward = canGoForward ?: it.canGoForward) }

@@ -92,6 +92,11 @@ class MainActivity : ComponentActivity(), ActivityBridge {
         handleIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        vm.onAppForeground()
+    }
+
     override fun onStop() {
         super.onStop()
         vm.flush()
