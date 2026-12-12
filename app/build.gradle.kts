@@ -70,8 +70,10 @@ android {
 
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")
-        // GeckoView's libraries must stay uncompressed/extractable for the content processes
-        jniLibs.useLegacyPackaging = false
+        // Compressed native libraries: the arm64 APK shrinks from ~200 MB to ~95 MB (GeckoView's libxul
+        // dominates). Trade-off: Android extracts them on install (~80 MB more on-device storage).
+        // Measured 2026-12-12, see CLAUDE.md → Build & CI.
+        jniLibs.useLegacyPackaging = true
     }
 
     testOptions {

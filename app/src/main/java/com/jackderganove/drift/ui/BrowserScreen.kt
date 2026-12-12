@@ -228,7 +228,7 @@ fun BrowserScreen(vm: BrowserViewModel, onExitApp: () -> Unit) {
         }
       }
 
-        SpaceSwitchIndicator(state.activeSpace, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 80.dp))
+        SpaceSwitchIndicator(state.activeSpace, state.ready, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 80.dp))
 
         if (!wide) {
             SidebarPanel(visible = state.overviewOpen, onDismiss = { vm.setOverviewOpen(false) }) {
@@ -451,11 +451,15 @@ private fun SidebarPanel(visible: Boolean, onDismiss: () -> Unit, content: @Comp
 
 /** Short "🌊 Privat" chip in the space colour whenever the active space changes. */
 @Composable
-private fun SpaceSwitchIndicator(space: Space, modifier: Modifier = Modifier) {
+private fun SpaceSwitchIndicator(space: Space, ready: Boolean, modifier: Modifier = Modifier) {
     var shown by remember { mutableStateOf<Space?>(null) }
-    var first by remember { mutableStateOf(true) }
-    LaunchedEffect(space.id) {
-        if (first) { first = false; return@LaunchedEffect }
+    var previousId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(space.id, ready) {
+        if (!ready) return@LaunchedEffect
+        // No chip for the space restored at app start – only for real switches
+        val before = previousId
+        previousId = space.id
+        if (before == null || before == space.id) return@LaunchedEffect
         shown = space
         delay(1200)
         shown = null

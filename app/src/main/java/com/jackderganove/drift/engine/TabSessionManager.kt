@@ -118,7 +118,11 @@ class TabSessionManager(
 
         session.progressDelegate = object : ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) = events.onProgress(tabId, 5, true)
-            override fun onPageStop(session: GeckoSession, success: Boolean) = events.onProgress(tabId, 100, false)
+            override fun onPageStop(session: GeckoSession, success: Boolean) {
+                // No URL in the log; the CI smoke test waits for this line
+                android.util.Log.i("DriftPage", "stop success=$success")
+                events.onProgress(tabId, 100, false)
+            }
             override fun onProgressChange(session: GeckoSession, progress: Int) =
                 events.onProgress(tabId, progress, progress < 100)
 

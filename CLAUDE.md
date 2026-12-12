@@ -34,10 +34,9 @@ Die Plattformen teilen **Designsprache und Datenmodell**, nicht den Code. Darum 
 1. **Phase 1 – Grundgerüst** (fertig, siehe unten): Tabs, Navigation, Downloads, Vollbild, Upload,
    Berechtigungen, Adressleiste unten, URL-/Suche-Erkennung, Offline-!bangs, uBlock Origin
    automatisch, Tab-Raster, Theme, Sitzung wiederherstellen, CI mit signierter APK.
-2. **Phase 2 – Spaces, Essentials, Auto-Archiv, Sidebar**: Das Tab-Raster wird durch eine
-   Arc/Zen-Sidebar ersetzt (Wischgeste vom Rand). Spaces = getrennte Tab-Gruppen mit Name/Emoji/Farbe.
-   Essentials = feste Favoriten-Kacheln oben in der Sidebar. Auto-Archiv = Tabs, die länger als
-   X Stunden (einstellbar, Standard 12 h) nicht aktiv waren, wandern ins Archiv.
+2. **Phase 2 – Spaces, Essentials, Auto-Archiv, Sidebar** (umgesetzt, Details unten): Arc/Zen-Sidebar
+   statt Tab-Raster, Spaces mit Name/Emoji/Farbe, Essentials (max. 12), Auto-Archiv (Standard 12 h),
+   Archiv-Ansicht, JSON-Import.
 3. **Phase 3 – Glance, Compact Mode, Befehlspalette, Fire-Tabs**: Glance = Link-Vorschau als
    schwebendes Fenster (langes Drücken). Compact Mode = Leisten blenden sich beim Scrollen aus.
    Befehlspalette = eine Eingabe für Tabs, Befehle, Lesezeichen, Bangs. Fire-Tabs = private
@@ -46,23 +45,26 @@ Die Plattformen teilen **Designsprache und Datenmodell**, nicht den Code. Darum 
 **Später (nach V1):** Boosts (eigenes CSS pro Seite), Live-Folders (RSS/GitHub-Feeds als Ordner),
 Claude-KI-Sidebar, Sync zwischen Android/iPad/Linux.
 
-## Architektur Android (Stand Phase 1)
+## Architektur Android (Stand Phase 2)
 
 Ein Modul `app`, Paket `com.jackderganove.drift`:
 
 ```
 model/      Plattformneutrales Datenmodell (kotlinx.serialization): Tab, Space, Essential, Bookmark, DriftData
+            Workspace.kt: reine, unit-getestete Logik (Abschnitte, Space-Wechsel, Archiv, Essentials,
+            Import/Normalisierung) – iPad/Linux können sie 1:1 nachbauen
 search/     Reines Kotlin, unit-getestet: InputResolver (URL vs. Suche), Bangs, SearchEngines
 engine/     GeckoView-Anbindung: GeckoRuntime (Singleton), TabSessionManager (Tab-ID → GeckoSession),
-            Delegates (Navigation, Progress, Content, Permission, Prompt), ExtensionManager (uBO)
+            Delegates (Navigation, Progress, Content, Permission, Prompt), ExtensionManager (uBO),
+            FaviconStore (Icons direkt von der Seite: apple-touch-icon, sonst favicon.ico; Cache filesDir/favicons)
 engine/downloads/  DownloadManager (prozessweiter Singleton, überlebt Activity/ViewModel), DownloadService
             (Vordergrund-Dienst Typ dataSync + Benachrichtigungen), DownloadStorage (MediaStore/FileProvider),
             DownloadModels (Statusmaschine + ProgressTracker, unit-getestet)
 data/       SessionStore (JSON-Dateien), SettingsRepository (DataStore)
 browser/    BrowserViewModel: einziger Zustand für die UI (StateFlow), alle Aktionen laufen hierüber
-ui/         Compose: Theme, BrowserScreen, AddressBar, MenuSheet, Dialoge, Settings
-ui/tabs/    TabOverview-Slot + TabGrid (Phase 1). Phase 2 ersetzt TabGrid durch Sidebar,
-            ohne BrowserScreen oder ViewModel umzubauen (gleiche `TabOverviewState`/`TabActions`).
+ui/         Compose: Theme, BrowserScreen, AddressBar, MenuSheet, Dialoge, Settings, Downloads, Archiv
+ui/tabs/    TabOverview-Slot (`TabOverviewState`/`TabActions`, Zusatzfelder mit Defaults),
+            Sidebar + CollapsedSidebar, SpaceDialogs. TabGrid (Phase 1) ist noch vorhanden, aber ungenutzt.
 ```
 
 Regeln:
@@ -71,6 +73,26 @@ Regeln:
   vom portablen Modell gespeichert (`engine_state.json`), weil WKWebView/QtWebEngine ihn nicht lesen können.
 - Neue Tabs bekommen immer eine `spaceId` (Phase 1: der Standard-Space), damit Phase 2 nichts migrieren muss.
 - Hintergrund-Tabs nach einem Neustart werden **lazy** geöffnet (erst beim Auswählen), um RAM zu sparen.
+
+### Sidebar, Spaces, Essentials, Archiv (Phase 2)
+- **Gesten (Handy):** Der linke Bildschirmrand ist Androids Zurück-Geste – die Sidebar öffnet **nie** per
+  Randwisch, sondern per Tipp oder Wisch nach rechts auf dem Tab-Zähler bzw. Wisch nach oben auf der URL-Pille.
+  Wisch links/rechts auf der Pille wechselt den **Space** (der Tab-Wechsel per Wisch aus Phase 1 entfällt).
+- **Breite ≥ 840 dp** (`LocalConfiguration.screenWidthDp`, entspricht WindowSizeClass „expanded“):
+  feste Sidebar links (300 dp), einklappbar auf 56 dp nur mit Icons; Zustand in den Einstellungen.
+- Sidebar-Aufbau: Essentials (4 pro Reihe) → Space-Name mit Menü → angepinnt → Trennlinie „Heute“
+  (mit „Leeren“) → Space-Punkte + Archiv → „Neuer Tab“.
+- Tabs: Tippen = wechseln, seitlich wischen = schließen, langer Druck = Menü (Essentials global/Space,
+  Anpinnen, In Space verschieben, Schließen), langer Druck + ziehen = sortieren; über der Trennlinie
+  ablegen = anpinnen. Reihenfolge über fraktionale `order`-Werte (Mittelwert), kein Umnummerieren.
+- Space-Farbe = Akzentfarbe der App (animiert, `DriftTheme(accentHex)`); mit Material You gewinnt das Hintergrundbild.
+  Beim Wechsel erscheint kurz ein Chip „Emoji Name“ über der Adressleiste.
+- Jeder Space merkt sich `lastActiveTabId`. Space löschen: Tabs → Archiv, Space-eigene Essentials weg.
+- Essential-Tabs (`Tab.essentialId`) stehen nicht in der Liste und werden nie archiviert; Tippen auf
+  ein Essential springt zum offenen Tab oder öffnet ihn.
+- Auto-Archiv läuft beim Laden der Sitzung und in `MainActivity.onStart` (Rückkehr in die App), kein
+  Hintergrunddienst. Archivierte Tabs: GeckoSession wird geschlossen, `engine_state` bleibt für das Wiederherstellen.
+- Import: Ersetzen oder Zusammenführen; neuere `schemaVersion` wird abgelehnt.
 
 ### Downloads (Stand nach dem Bugfix vor Phase 2)
 - Status: läuft → pausiert/fertig/fehlgeschlagen/abgebrochen; pausiert → läuft/abgebrochen;
@@ -110,6 +132,13 @@ Exportformat `DriftData` (JSON, `schemaVersion` = 1), Zeitstempel = Unix-Millise
 - GeckoView-Version steht in `gradle/libs.versions.toml` (`geckoview`). Aktualisieren: neueste
   `<release>` aus `https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview/maven-metadata.xml`.
 - Release-APK nur für `arm64-v8a` (Pixel); `x86_64` als zweite Split-APK für den Emulator.
+- APK-Größe (arm64, gemessen 2026-12-12): ohne R8 214,9 MB → mit R8 199,8 MB (Dex 58,8 → 5,3 MB)
+  → zusätzlich komprimierte native Libs (`jniLibs.useLegacyPackaging = true`) **95,0 MB**. Fast alles ist
+  GeckoViews `libxul.so`. Preis der Kompression: Android entpackt die Libs bei der Installation (~80 MB mehr Speicher).
+- R8: GeckoView bringt eigene Consumer-Regeln mit, kotlinx.serialization ebenso; `proguard-rules.pro`
+  hält zusätzlich die Serializer unserer Modellklassen.
+- CI-Job `smoke`: startet die R8-Release-APK (x86_64) im Emulator (API 34), öffnet https://example.com
+  und wartet auf die Log-Zeile `DriftPage: stop success=true` (`.github/scripts/smoke.sh`).
 - `.github/workflows/android.yml`: bei jedem Push Unit-Tests + signierte Release-APKs als Artifact.
   Secrets: `KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
 - Der Keystore liegt lokal außerhalb des Repos in `../Drift-keystore/` (nie committen).

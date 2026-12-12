@@ -63,6 +63,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -265,6 +266,11 @@ private fun SpaceDot(space: Space, active: Boolean, onClick: () -> Unit) {
 private fun TabList(state: TabOverviewState, actions: TabActions, onMenu: (Tab) -> Unit, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val byId = state.tabs.associateBy { it.id }
+    // Gesture lambdas outlive recompositions – always read the latest state/actions through these
+    val currentState by rememberUpdatedState(state)
+    val currentActions by rememberUpdatedState(actions)
+    val currentOnMenu by rememberUpdatedState(onMenu)
+    /** Local order while a drag is running; otherwise the model order is shown. */
     val keys = remember { mutableStateListOf<String>() }
     var draggingId by remember { mutableStateOf<String?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
@@ -272,14 +278,11 @@ private fun TabList(state: TabOverviewState, actions: TabActions, onMenu: (Tab) 
     val listState = rememberLazyListState()
     val touchSlop = with(LocalDensity.current) { 10.dp.toPx() }
 
-    // Sync with the model whenever we are not dragging
     val modelKeys = state.pinned.map { it.id } + DIVIDER + state.today.map { it.id }
-    if (draggingId == null && keys.toList() != modelKeys) {
-        keys.clear(); keys.addAll(modelKeys)
-    }
+    val shownKeys = if (draggingId != null) keys.toList() else modelKeys
 
     LazyColumn(modifier.fillMaxWidth(), state = listState, contentPadding = PaddingValues(vertical = 4.dp)) {
-        items(keys.toList(), key = { it }) { key ->
+        items(shownKeys, key = { it }) { key ->
             if (key == DIVIDER) {
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     HorizontalDivider(Modifier.weight(1f), color = colors.outlineVariant)
@@ -306,13 +309,18 @@ private fun TabList(state: TabOverviewState, actions: TabActions, onMenu: (Tab) 
                     .then(if (isDragging) Modifier.shadow(8.dp, RoundedCornerShape(16.dp)) else Modifier.animateItem())
                     .pointerInput(key) {
                         detectDragGesturesAfterLongPress(
-                            onDragStart = { draggingId = key; dragOffset = 0f; moved = 0f },
+                            onDragStart = {
+                                val s = currentState
+                                keys.clear(); keys.addAll(s.pinned.map { it.id } + DIVIDER + s.today.map { it.id })
+                                draggingId = key; dragOffset = 0f; moved = 0f
+                            },
                             onDragEnd = {
                                 val id = draggingId
                                 draggingId = null
                                 dragOffset = 0f
                                 if (id != null) {
-                                    if (moved < touchSlop) onMenu(byId.getValue(id)) else commitDrop(id, keys, state, actions)
+                                    val tab = currentState.tabs.firstOrNull { it.id == id }
+                                    if (moved < touchSlop) tab?.let(currentOnMenu) else commitDrop(id, keys.toList(), currentState, currentActions)
                                 }
                             },
                             onDragCancel = { draggingId = null; dragOffset = 0f },
